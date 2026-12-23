@@ -582,8 +582,24 @@ UZ_LATIN_HINTS = {
     "salom", "assalom", "assalomu", "alaykum", "menga", "sen", "siz", "qanday",
     "qachon", "qayer", "qaysi", "nima", "nega", "kerak", "yordam", "bera",
     "ber", "tushuntir", "tushuntirib", "yech", "yechib", "misol", "masala",
-    "rahmat", "xayr", "yaxshi", "ha", "yoq", "uchun", "bilan", "bu", "shu",
-    "qilib", "kodi", "dastur", "formula", "formulasini", "haqida", "aytib",
+    "rahmat", "rahmar", "raxmat", "raxmar", "xayr", "yaxshi", "ha", "yoq",
+    "uchun", "bilan", "bu", "shu", "qilib", "kodi", "dastur", "formula",
+    "formulasini", "haqida", "aytib", "chatni", "yop", "yopish", "och",
+    "ochish", "tugat", "tugatish", "boldi", "hal", "savol", "javob",
+    "ishlar", "qalay", "qanaqa", "hop", "xop", "mayli", "tushundim",
+    "tushunmadim", "muammo", "bugun", "ertaga", "kecha", "hozir", "keyin",
+    "yana", "ham", "emas", "bor", "top", "topib", "qidir", "qil", "qiling",
+    "kerak", "mumkin", "iltimos", "kechirasiz", "uzr", "zo'r", "zor",
+}
+
+EN_LATIN_HINTS = {
+    "the", "is", "are", "was", "were", "what", "how", "why", "when", "where",
+    "who", "which", "can", "could", "would", "should", "please", "help",
+    "explain", "write", "make", "give", "show", "hello", "hi", "hey", "thanks",
+    "thank", "bye", "goodbye", "close", "open", "this", "that", "with", "for",
+    "from", "not", "you", "your", "my", "me", "solve", "code", "find", "need",
+    "want", "have", "has", "do", "does", "did", "about", "tell", "translate",
+    "chat", "question", "answer", "please", "sorry", "ok", "okay", "yes", "no",
 }
 
 
@@ -618,6 +634,13 @@ def detect_reply_lang(user_input: str, fallback_lang: str) -> str:
         return "uz"
     words = set(re.findall(r"[a-z]+", low))
     if words & UZ_LATIN_HINTS:
+        return "uz"
+    # Типичные узбекские падежные окончания латиницей (chatni, savolni, kitobga, uyda, ...)
+    if any(re.fullmatch(r"[a-z]{3,}(?:ni|ga|dan|ning|lari|lar)", w) for w in words):
+        return "uz"
+    if words & EN_LATIN_HINTS:
+        return "en"
+    if fallback_lang == "uz" and re.search(r"[a-z]", low):
         return "uz"
     if re.search(r"[a-z]", low):
         return "en"
@@ -709,6 +732,41 @@ _MUSIC_SEARCH_RE = re.compile(
 )
 
 
+_CHAT_CLOSE_RE = re.compile(
+    r"(?:^|\s)(?:"
+    r"chatni\s+(?:yop\w*|och\w*|tugat\w*|tozala\w*)|"
+    r"chat\s+(?:yop\w*|och\w*|tugat\w*)|"
+    r"(?:закрой|закрыть|открой|открыть|заверши|завершить)\s+чат|"
+    r"чат\s+(?:закрой|закрыть|открой|открыть|заверши)|"
+    r"(?:close|end|open)\s+(?:the\s+)?chat"
+    r")(?:\s|[!?.]|$)",
+    re.IGNORECASE,
+)
+
+
+def _chat_close_reply(reply_lang: str) -> str:
+    return {
+        "ru": (
+            "Я не могу сам закрывать или открывать чат. "
+            "Чтобы завершить вопрос и поставить оценку, нажмите кнопку «✅ Вопрос решен» в меню (или отправьте /solved). "
+            "Чтобы начать с чистого листа и очистить историю — нажмите «🧹 Новый чат» (или /new)."
+        ),
+        "uz": (
+            "Men chatni o‘zim yopa olmayman yoki ocha olmayman. "
+            "Savolni yakunlab baholash uchun menyudagi «✅ Savol hal bo‘ldi» tugmasini bosing (yoki /solved yuboring). "
+            "Tarixni tozalab yangi suhbat boshlash uchun «🧹 Yangi chat» tugmasini bosing (yoki /new)."
+        ),
+        "en": (
+            "I can't close or open the chat myself. "
+            "To finish and rate this question, tap «✅ Solved» in the menu (or send /solved). "
+            "To clear history and start fresh, tap «🧹 New chat» (or /new)."
+        ),
+    }.get(
+        reply_lang,
+        "Я не могу сам закрывать чат — нажмите «✅ Вопрос решен» (/solved) или «🧹 Новый чат» (/new).",
+    )
+
+
 def _social_unavailable_reply(reply_lang: str) -> str:
     return {
         "ru": (
@@ -755,6 +813,8 @@ def _check_security_guard(user_input: str, reply_lang: str) -> str | None:
             reply_lang,
             "⛔ Я не могу помогать с запросами, связанными с терроризмом, экстремизмом или незаконными действиями против государства.",
         )
+    if _CHAT_CLOSE_RE.search(s):
+        return _chat_close_reply(reply_lang)
     if _SOCIAL_ACCESS_RE.search(s) or _MUSIC_SEARCH_RE.search(s):
         return _social_unavailable_reply(reply_lang)
     if len(s) > 140 or "```" in s:
@@ -1000,7 +1060,7 @@ async def _process_user_question_inner(
         anti_fake_rule = (
             "\n\n[ОГРАНИЧЕНИЯ]: Ты учебный AI-помощник, а не бот для поиска музыки. "
             "Ты НЕ умеешь заходить в соцсети (Instagram, YouTube, TikTok, Spotify) и искать там треки/видео. "
-            "НИКОГДА не выдумывай ссылки-заглушки (вроде youtube.com/watch?v=XXXXXXXX) и не выводи теги <tool_call>."
+            "НИКОГДА не выдумывай ссылки-заглушки (вроде youtube.com/watch?v=XXXXXXXX), не пиши «Chat closed»/«Chat opened» и не выводи теги <tool_call>."
         )
         sys_prompt = (router_cfg.get("system_prompt") or "Ты полезный учебный AI-помощник.") + anti_fake_rule + lang_rule
         full_prompt = f"{history_text}Сообщение пользователя:\n{user_input}"
