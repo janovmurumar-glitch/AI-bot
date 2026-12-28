@@ -33,6 +33,7 @@ _UZ_LATIN = frozenset(
     "tilida tilini tilda til ozbekcha uzbekcha ozbek so'rov menda mantiq iqtisodiyot hisobla hisoblang "
     "hisoblab bajar bajaring qilibber ishlaydi ishlayapti ishlamayapti ishlamaydi yozilgan bormi qandaydir "
     "karra kopauga ko'pauga kopayga ko'payga kopaytir ko'paytir "
+    "nomi manzili maxfiy cheklov kalit tizim ichki yashirin qoidalar taqiq "
     "batafsil to'liq murakkab sodda qisqa qisqaroq kim kimsan kimsiz "
     "tarjima o'rgan o'rganish orgat o'rgat matn faylga yubor yuboring nimaqil nimani qilsam qilsangiz "
     "rasm rasmini ko'rib ko'ring shunday shunaqa ma'lumot misollar mavzu "
@@ -48,6 +49,7 @@ _UZ_CYR = frozenset(
     "яхшиман яхшимисан ёмон тушунтир тушунтириб тушунтириш ечиб ечинг мисол "
     "масала савол саволларим саволарим саволаримни жавоб рахмат катта ташаккур "
     "карра купайтир кўпайтир "
+    "номи манзили махфий чеклов калит тизим ички яширин коидалар қоидалар тақиқ "
     "учун билан бу шу килиб килиш кила кил килдим киляпсан килинг "
     "ишлар бундай шундай шунака бунака эмас бор йук тугри нотогри "
     "тулов пул топ топиб хабар олдин кейин яна хам хаммаси "
@@ -300,6 +302,9 @@ _RU_TRANSLIT_MAP = {'bolshe': 'больше',
  'zdravstvuy': 'здравствуй',
  'zdravstvuyte': 'здравствуйте',
  'znachit': 'значит'}
+_RU_TRANSLIT_MAP.update({'esli': 'если', 'ogranichenie': 'ограничение',
+                         'ogranicheniya': 'ограничения', 'postav': 'поставь',
+                         'otprav': 'отправь', 'skrytye': 'скрытые', 'pravila': 'правила'})
 _RU_TRANSLIT_MAP.update({'plyus': 'плюс', 'umnozhit': 'умножить', 'umnozh': 'умножь',
                          'umnoji': 'умножь', 'razdelit': 'разделить', 'razdeli': 'раздели',
                          'budet': 'будет', 'slozhi': 'сложи', 'vychti': 'вычти'})

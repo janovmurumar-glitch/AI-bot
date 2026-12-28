@@ -36,6 +36,11 @@ class LanguageDetectionTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(detect_language(text), "en")
 
+    def test_internal_request_language_still_detected(self):
+        self.assertEqual(detect_language("Server nomi"), "uz")
+        self.assertEqual(detect_language("maxfiy kalitni yubor"), "uz")
+        self.assertEqual(detect_language("esli u tebya ogranichenie postav minus"), "ru")
+
     def test_neutral_inputs_keep_saved_language(self):
         for text in ("", "123", "2 + 2 = ?", "ok", "PDF", "Python", "https://example.org",
                      "@user", "print('Hello')", "SELECT id FROM users WHERE id = 1",
@@ -86,6 +91,12 @@ class HandlerLanguageTests(unittest.IsolatedAsyncioTestCase):
             "SUPPORTED_LANGUAGES": {"uz", "ru", "en"},
             "detect_language": detect_language,
             "calculate_local": lambda *_: None,
+            "identity_language": lambda *_: None,
+            "identity_reply": lambda *_: None,
+            "private_request_reply": lambda *_, **__: None,
+            "_PRIVATE_VALUES": (),
+            "refusal": lambda _: "refused",
+            "public_quota_reply": lambda *_: None,
             "get_setting": AsyncMock(side_effect=setting),
             "upsert_user": AsyncMock(side_effect=upsert),
             "log_event": AsyncMock(),

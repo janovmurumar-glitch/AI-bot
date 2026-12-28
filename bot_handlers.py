@@ -34,10 +34,14 @@ from pypdf import PdfReader
 
 from agents import analyze_image_bytes, process_user_question, transcribe_voice_bytes, transform_reply_text
 from quota import daily_quota_enabled, request_units, reserve_quota, finish_quota, valid_stars_payment
+import config as bot_config
 from config import OWNER_ID
 from language_detection import (SUPPORTED_LANGUAGES, detect_language, resolve_language,
                                 normalize_russian_translit, is_contextual_reply)
 from calculator import calculate_local
+from identity import identity_language, identity_reply
+from security_guard import (configured_secret_values, contains_private_material, private_request_reply,
+                            public_quota_reply, refusal)
 from media_safety import LimitedMediaBuffer, MediaLimitExceeded, validate_office_archive, MAX_EXTRACTED_CHARS
 
 IDEAS_FORM_URL = "https://docs.google.com/forms/d/e/1FAIpQLScfO4pmPOyzhcjb_mBpD5RLnHv7cwa6RPoKbf8yfuupQUD9Zw/viewform"
@@ -76,6 +80,7 @@ from db import (
 
 router = Router()
 logger = logging.getLogger(__name__)
+_PRIVATE_VALUES = configured_secret_values(bot_config)
 
 _RATE_BUCKETS: dict[int, list[float]] = {}
 STAFF_ROLES = {"owner", "super_admin", "admin", "moderator", "support"}
@@ -1845,6 +1850,11 @@ async def cb_quick_action(callback: CallbackQuery, bot: Bot) -> None:
         if await get_setting("maintenance_mode", False) or not _check_rate_limit(callback.from_user.id, int(await get_setting("rate_limit_per_minute", 20))):
             await callback.answer("⏳", show_alert=True)
             return
+    if contains_private_material(original, secret_values=_PRIVATE_VALUES):
+        await callback.answer("⛔", show_alert=True)
+        await callback.message.answer(refusal(lang))
+        await log_event("security_guard", telegram_id=callback.from_user.id)
+        return
     if action == "export_docx":
         await callback.answer("Готовлю Word (.docx)...")
         try:
@@ -2835,7 +2845,12 @@ async def handle_message(message: Message, bot: Bot) -> None:
     await log_event("message", telegram_id=u.id)
 
     raw_language_text = (message.caption or message.text or "").strip()
-    detected_lang = None if raw_language_text in _ALL_MENU_BUTTONS else detect_language(raw_language_text)
+    plain_text = (
+        message.text if message.text and not (message.photo or message.document or message.voice or message.audio)
+        else None
+    )
+    detected_lang = (None if raw_language_text in _ALL_MENU_BUTTONS
+                     else (identity_language(plain_text) or detect_language(raw_language_text)))
     stored_lang = user.get("language")
     locale_lang = (getattr(u, "language_code", "") or "").lower().split("-", 1)[0]
     lang = detected_lang or (stored_lang if stored_lang in SUPPORTED_LANGUAGES else None)
@@ -2856,17 +2871,24 @@ async def handle_message(message: Message, bot: Bot) -> None:
         await message.answer(_localized(lang, "⏳ Слишком много сообщений. Подождите минуту.", "⏳ Xabarlar juda ko‘p. Bir daqiqa kuting.", "⏳ Too many messages. Please wait a minute."))
         return
 
+    # Private-instruction probes and the public bot name do not need a model.
+    # Check the raw request/caption, not generated OCR or untrusted history.
+    guard_reply = private_request_reply(raw_language_text, lang, secret_values=_PRIVATE_VALUES)
+    name_reply = identity_reply(plain_text, lang) if not guard_reply else None
+    quota_reply = public_quota_reply(plain_text, lang) if plain_text and not (guard_reply or name_reply) else None
+    local_reply = guard_reply or name_reply or quota_reply
+
     # A standalone calculation is free, deterministic and language-neutral
     # when it contains only symbols. Authorization/rate limits still apply.
     calculation = (
         calculate_local(message.text, lang)
-        if message.text and not (message.photo or message.document or message.voice or message.audio)
+        if plain_text and not local_reply
         else None
     )
     # For a new user, a clear first message replaces manual language selection.
     # Audio without a caption can choose the language once transcribed.
     if (stored_lang not in SUPPORTED_LANGUAGES and not detected_lang
-            and calculation is None and not (message.voice or message.audio)):
+            and calculation is None and local_reply is None and not (message.voice or message.audio)):
         await message.answer(
             "🌐 Choose your language / Выберите язык / Tilni tanlang:",
             reply_markup=_language_keyboard(),
@@ -2874,6 +2896,18 @@ async def handle_message(message: Message, bot: Bot) -> None:
         return
     if detected_lang:
         user = await _persist_detected_language(message, bot, user, detected_lang)
+
+    if local_reply is not None:
+        await message.answer(local_reply)
+        if guard_reply is not None:
+            # Never insert injection probes into the next AI prompt or log
+            # the raw text/secret material. Record only aggregate event data.
+            await log_event("security_guard", telegram_id=u.id)
+        else:
+            if plain_text:
+                await _save_history_after_delivery(u.id, plain_text, local_reply, None)
+            await log_event("identity" if name_reply else "quota_help", telegram_id=u.id)
+        return
 
     # Мгновенный бесплатный ответ на кнопки нижнего меню, «Вопрос решен» и простые слова (не тратит токены и лимит 24 ч!)
     if message.text and not message.photo and not message.document:
@@ -3042,6 +3076,10 @@ async def handle_message(message: Message, bot: Bot) -> None:
                     "",
                 )
                 if last_bot_text:
+                    if contains_private_material(last_bot_text, secret_values=_PRIVATE_VALUES):
+                        await message.answer(refusal(lang))
+                        await log_event("security_guard", telegram_id=u.id)
+                        return
                     if requested_fmt == "pdf":
                         doc_bytes = _build_pdf_bytes("AI AssistantUz", last_bot_text)
                         await message.answer_document(
@@ -3108,6 +3146,12 @@ async def handle_message(message: Message, bot: Bot) -> None:
             active_mode = str(user.get("active_mode") or "general")
             result = await process_user_question(u.id, file_prompt, lang, max(default_mode, 2), history, active_mode=active_mode, reply_language=lang)
             doc_text = (result.get("text") or "").strip()
+            if doc_text and (result.get("agent_key") == "guard" or doc_text == refusal(lang)):
+                await message.answer(doc_text)
+                await log_event("security_guard", telegram_id=u.id)
+                # Refusal is not a generated document; it does not deliver a
+                # paid file, and its raw input must not enter future history.
+                return
             if result.get("usage"):
                 await log_event("token_usage", telegram_id=u.id, agent_key=result.get("agent_key"), meta=result["usage"])
             if doc_text:
@@ -3161,7 +3205,10 @@ async def handle_message(message: Message, bot: Bot) -> None:
             return
         await _send_long(message, answer, attach_quick_actions=(len(answer) >= 120), lang=lang)
         delivered = True
-        await _save_history_after_delivery(u.id, user_input, answer, result.get("agent_key"))
+        if result.get("agent_key") == "guard" or answer == refusal(lang):
+            await log_event("security_guard", telegram_id=u.id)
+        else:
+            await _save_history_after_delivery(u.id, user_input, answer, result.get("agent_key"))
         if used_bonus:
             await consume_bonus_request(u.id, quota["bonus_requests"])
 
