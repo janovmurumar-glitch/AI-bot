@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
+import re
 from contextlib import asynccontextmanager
 
 from aiogram import Bot
@@ -16,9 +18,22 @@ dp = create_dispatcher()
 _polling_task: asyncio.Task | None = None
 
 
+def _secret_matches(provided: str | None) -> bool:
+    """Authentication is fail-closed, including when no secret is configured."""
+    if not WEBHOOK_SECRET or not provided:
+        return False
+    return hmac.compare_digest(
+        WEBHOOK_SECRET.encode("utf-8"), provided.encode("utf-8")
+    )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global _polling_task
+    if WEBHOOK_URL and not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", WEBHOOK_SECRET):
+        raise RuntimeError(
+            "Webhook mode requires WEBHOOK_SECRET (1–256 letters, digits, _ or -)."
+        )
     # Регистрируем синюю кнопку Menu слева от поля ввода
     try:
         await bot.set_my_commands([
@@ -40,10 +55,10 @@ async def lifespan(app: FastAPI):
 
     if WEBHOOK_URL:
         target = f"{WEBHOOK_URL}/webhook"
-        await bot.set_webhook(url=target, secret_token=WEBHOOK_SECRET or None, drop_pending_updates=True)
+        await bot.set_webhook(url=target, secret_token=WEBHOOK_SECRET, drop_pending_updates=False, allowed_updates=dp.resolve_used_update_types())
         print(f"Webhook установлен: {target}")
     else:
-        await bot.delete_webhook(drop_pending_updates=True)
+        await bot.delete_webhook(drop_pending_updates=False)
         _polling_task = asyncio.create_task(dp.start_polling(bot, handle_signals=False))
         print("Запущен режим polling (WEBHOOK_URL не указан)")
     try:
@@ -69,7 +84,7 @@ async def health():
 
 @app.get("/status")
 async def status(x_admin_secret: str | None = Header(default=None)):
-    if WEBHOOK_SECRET and x_admin_secret != WEBHOOK_SECRET:
+    if not _secret_matches(x_admin_secret):
         raise HTTPException(status_code=403, detail="Forbidden")
     return await get_stats_summary()
 
@@ -79,9 +94,14 @@ async def telegram_webhook(
     request: Request,
     x_telegram_bot_api_secret_token: str | None = Header(default=None),
 ):
-    if WEBHOOK_SECRET and x_telegram_bot_api_secret_token != WEBHOOK_SECRET:
+    if not WEBHOOK_URL:
+        raise HTTPException(status_code=404, detail="Webhook disabled")
+    if not _secret_matches(x_telegram_bot_api_secret_token):
         raise HTTPException(status_code=403, detail="Invalid secret token")
-    payload = await request.json()
-    update = Update.model_validate(payload)
+    try:
+        payload = await request.json()
+        update = Update.model_validate(payload)
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=400, detail="Invalid update payload") from None
     await dp.feed_update(bot, update)
     return {"ok": True}
