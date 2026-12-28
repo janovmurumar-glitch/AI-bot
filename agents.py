@@ -24,7 +24,7 @@ from config import (
     OPENROUTER_MODEL,
 )
 from db import get_agents, get_ui_text, log_event
-from language_detection import SUPPORTED_LANGUAGES, detect_reply_lang
+from language_detection import SUPPORTED_LANGUAGES, detect_reply_lang, is_contextual_reply
 
 logger = logging.getLogger(__name__)
 
@@ -115,6 +115,7 @@ ROUTE_SCHEMA_HINT = """Ты — диспетчер запросов. Опред�
 
 Правила:
 - direct: приветствия, «как дела», благодарности, простые короткие вопросы.
+- Нормализованное «да/нет» — подтверждение или отрицание предыдущей реплики, НЕ новый технический термин. Не выдумывай тему .NET, интернет или программирование из короткого «нет». Если предыдущий ответ сам неправильно понял слово пользователя, не развивай эту ошибочную тему; уточни намерение.
 - КОНТЕКСТ КОРОТКИХ ВОПРОСОВ: Если пользователь написал короткое уточнение вроде «Как?», «Почему?», «Зачем?», «Подробнее», «How?», «Qanday?», «Nega?», НИКОГДА не считай «Как?» вопросом «Как дела?»! Всегда связывай его с ПРЕДЫДУЩИМ сообщением из истории (например: «Работаешь?» → «Да, работаю» → «Как?» означает «Каким способом ты работаешь?»).
 - УЗБЕКСКИЙ СЛЕНГ КИРИЛЛИЦЕЙ: «Отин нима / Отинг нима» = «Как тебя зовут?» (НЕ путать с «олтин» = золото!).
 - mathematics: алгебра, геометрия, тригонометрия, уравнения, вероятность, математические тесты.
@@ -1094,9 +1095,18 @@ async def _process_user_question_inner(
             lines.append(f"{role_label}: {m['content'][:500]}")
         history_text = "\n".join(lines) + "\n\n"
 
+    contextual_reply = is_contextual_reply(user_input)
+    context_note = (
+        "\nЭто короткое согласие или отрицание, относящееся к предыдущему сообщению. "
+        "Не воспринимай «нет» (net) как название .NET, сети или иной технический термин. "
+        "Продолжи последнюю осмысленную тему, только если контекст её однозначно устанавливает; "
+        "если предыдущий ответ мог неверно истолковать это слово, уточни намерение пользователя, "
+        "не повторяя ошибочную техническую трактовку.\n"
+        if contextual_reply else ""
+    )
     route_prompt = (
         f"{history_text}ТЕКУЩЕЕ сообщение пользователя (ориентируйся ТОЛЬКО на язык ЭТОГО сообщения, "
-        f"игнорируй язык прошлых ответов бота):\n{user_input}\n\n"
+        f"игнорируй язык прошлых ответов бота):\n{user_input}\n\n{context_note}"
         f"ЯЗЫК ОТВЕТА ПО УМОЛЧАНИЮ (direct_answer): {lang_name} (кроме явного перевода/запроса другого языка)\n"
         f"Режим по умолчанию: {default_mode}"
     )
@@ -1125,6 +1135,16 @@ async def _process_user_question_inner(
             needs_verif = True
         elif any(k in low_inp for k in ("python", "питон", "javascript", "java ", "sql", "html", "css", "код на ")):
             agent_key = "general_programming"
+
+    # A router must not turn a bare answer into a new technical assignment.
+    # The direct responder retains full recent history and can continue or clarify.
+    if contextual_reply and agent_key not in ("direct", "general_subjects"):
+        agent_key = "direct"
+        mode = default_mode
+        task = user_input
+        needs_verif = False
+        router_complexity = "simple"
+        decision["direct_answer"] = ""
 
     is_complex = _is_complex_request(user_input, agent_key, mode, needs_verif, router_complexity)
 
@@ -1156,6 +1176,26 @@ async def _process_user_question_inner(
         "\n\nФОРМАТИРОВАНИЕ ФОРМУЛ: Telegram НЕ поддерживает LaTeX! НИКОГДА не пиши \\(...\\), \\[...\\], \\frac, \\dfrac, \\int, \\varphi, \\boxed, \\begin{aligned}. Пиши формулы простым читаемым Unicode: φ, π, √, ∫, ≥, ≤, ∈, ⇒, ², ³, 1/2, π/2."
     )
 
+    lang_rule += context_note
+    explicit_net = re.compile(r"(?i)(?:\.net\b|\bdotnet\b|\bnet\s+(?:framework|core|sdk|runtime)\b|\bNET\b)")
+    previous_user_net = any(
+        m.get("role") == "user"
+        and (
+            re.search(r"(?i)(?:\.net\b|\bdotnet\b|\bnet\s+(?:framework|core|sdk|runtime)\b)", str(m.get("content", "")))
+            or re.search(r"\bNET\b", str(m.get("content", "")))
+        )
+        for m in history[-8:]
+    )
+
+    def safe_contextual_answer(answer: str) -> str:
+        if contextual_reply and not previous_user_net and explicit_net.search(answer):
+            return {
+                "ru": "Понял. Уточните, пожалуйста, к чему относится ваш ответ.",
+                "uz": "Tushundim. Iltimos, javobingiz nimaga tegishli ekanini aniqlashtiring.",
+                "en": "Understood. Could you clarify what your reply refers to?",
+            }.get(reply_lang, "Понял. Уточните, пожалуйста, что вы имеете в виду.")
+        return answer
+
     # Для простых вопросов: если роутер уже дал готовый ответ — не тратим 2-й запрос
     direct_answer = str(decision.get("direct_answer") or "").strip()
     _fake_handoff = any(
@@ -1168,7 +1208,7 @@ async def _process_user_question_inner(
     )
     if (active_mode == "general" and not _fake_handoff and not _bad_how_reply
             and not is_complex and agent_key in ("direct", "general_subjects") and direct_answer):
-        return {"kind": "text", "text": _guard_symbol_only_output(sanitize_for_telegram(direct_answer), reply_lang), "agent_key": agent_key, "usage": usage_bucket}
+        return {"kind": "text", "text": _guard_symbol_only_output(sanitize_for_telegram(safe_contextual_answer(direct_answer)), reply_lang), "agent_key": agent_key, "usage": usage_bucket}
 
     if agent_key == "direct" or agent_key not in agents:
         router_cfg = agents.get("router", {})
@@ -1197,7 +1237,7 @@ async def _process_user_question_inner(
                 temperature=float(router_cfg.get("temperature") or 0.3),
                 max_tokens=int(router_cfg.get("max_tokens") or 4096),
             )
-        return {"kind": "text", "text": _guard_symbol_only_output(sanitize_for_telegram(answer), reply_lang), "agent_key": "router", "usage": usage_bucket}
+        return {"kind": "text", "text": _guard_symbol_only_output(sanitize_for_telegram(safe_contextual_answer(answer)), reply_lang), "agent_key": "router", "usage": usage_bucket}
 
     public_domain_rule = (
         "\n\n[ОТКРЫТЫЕ ТЕКСТЫ, ГИМНЫ И БЕЗОПАСНОСТЬ]:\n"

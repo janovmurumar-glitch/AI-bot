@@ -19,7 +19,7 @@ _NEUTRAL = frozenset(
 )
 _UZ_LATIN = frozenset(
     "salom assalom assalomu alaykum xayr hayr xayrli tong kech tun qalay qalaysiz "
-    "qalaysan qandaysiz qandaysan ishlar ahvolingiz nima qanaqa qanday qachon qayer "
+    "qalaysan qandaysiz qandaysan ishlar ahvolingiz nima nimaga qanaqa qanday qachon qayer "
     "qayerda qayerdan qaysi nega nechta necha kerak yordam bera ber bering bersangiz manga narsani izohla tahlil "
     "tushuntir tushuntirib tushuntiring yech yechib yeching misol masala savol javob "
     "rahmat rahmar raxmat raxmar katta yaxshiman yaxshi ha yoq yomon uchun bilan "
@@ -31,7 +31,8 @@ _UZ_LATIN = frozenset(
     "top topib qidir qil qila mumkin iltimos kechirasiz uzr men mening menga "
     "manda sen seni senga siz sizga sizning o'zing o'zbek o'zbekcha "
     "tilida tilini tilda til ozbekcha uzbekcha ozbek so'rov menda mantiq iqtisodiyot hisobla hisoblang "
-    "hisoblab bajar bajaring qilibber ishlaydi ishlayapti yozilgan bormi qandaydir "
+    "hisoblab bajar bajaring qilibber ishlaydi ishlayapti ishlamayapti ishlamaydi yozilgan bormi qandaydir "
+    "karra kopauga ko'pauga kopayga ko'payga kopaytir ko'paytir "
     "batafsil to'liq murakkab sodda qisqa qisqaroq kim kimsan kimsiz "
     "tarjima o'rgan o'rganish orgat o'rgat matn faylga yubor yuboring nimaqil nimani qilsam qilsangiz "
     "rasm rasmini ko'rib ko'ring shunday shunaqa ma'lumot misollar mavzu "
@@ -46,6 +47,7 @@ _UZ_CYR = frozenset(
     "сенинг сен сиз сизга сизни сизнинг отин отинг исминг исмингиз яхши "
     "яхшиман яхшимисан ёмон тушунтир тушунтириб тушунтириш ечиб ечинг мисол "
     "масала савол саволларим саволарим саволаримни жавоб рахмат катта ташаккур "
+    "карра купайтир кўпайтир "
     "учун билан бу шу килиб килиш кила кил килдим киляпсан килинг "
     "ишлар бундай шундай шунака бунака эмас бор йук тугри нотогри "
     "тулов пул топ топиб хабар олдин кейин яна хам хаммаси "
@@ -82,11 +84,243 @@ _EN_HINTS = frozenset(
     "please would could appreciate clarify language english".split()
 )
 _EN_WEAK = frozenset("i we they he she it a an to of on in at and or by as if will into over under some any there".split())
-_RU_TRANSLIT = frozenset(
-    "privet privetik zdrastvuy zdravstvuy zdravstvuyte spasibo pozhaluysta "
-    "kak dela pochemu zachem skazhi pomogi obyasni sdelay napishi poka "
-    "chto kogda gde nuzhno khochu ponyal ponyala pozhalusta pozhaluista".split()
+# Exact Russian transliteration vocabulary; the ambiguous particles
+# do not vote for Russian by themselves in technical or mixed-language sentences.
+_RU_TRANSLIT_MAP = {'bolshe': 'больше',
+ 'chto': 'что',
+ 'chtoby': 'чтобы',
+ 'chtonibud': 'что-нибудь',
+ 'chtо': 'что',
+ 'da': 'да',
+ 'daa': 'да',
+ 'daaa': 'да',
+ 'dalshe': 'дальше',
+ 'davai': 'давай',
+ 'davaite': 'давайте',
+ 'davay': 'давай',
+ 'davayte': 'давайте',
+ 'dela': 'дела',
+ 'eshche': 'ещё',
+ 'eshe': 'ещё',
+ 'eta': 'эта',
+ 'eto': 'это',
+ 'etot': 'этот',
+ 'gde': 'где',
+ 'govori': 'говори',
+ 'govorish': 'говоришь',
+ 'hachu': 'хочу',
+ 'harasho': 'хорошо',
+ 'hochu': 'хочу',
+ 'horosho': 'хорошо',
+ 'isprav': 'исправь',
+ 'ispravi': 'исправь',
+ 'izvini': 'извини',
+ 'izvinite': 'извините',
+ 'kagda': 'когда',
+ 'kak': 'как',
+ 'kakaya': 'какая',
+ 'kakie': 'какие',
+ 'kakoi': 'какой',
+ 'kakoy': 'какой',
+ 'kakto': 'как-то',
+ 'kaneshno': 'конечно',
+ 'khochu': 'хочу',
+ 'khorosho': 'хорошо',
+ 'kod': 'код',
+ 'kogda': 'когда',
+ 'konechno': 'конечно',
+ 'koneshno': 'конечно',
+ 'kto': 'кто',
+ 'kuda': 'куда',
+ 'kогда': 'когда',
+ 'ladno': 'ладно',
+ 'menshe': 'меньше',
+ 'menya': 'меня',
+ 'mne': 'мне',
+ 'mogesh': 'можешь',
+ 'mogu': 'могу',
+ 'mojesh': 'можешь',
+ 'mojno': 'можно',
+ 'mojsh': 'можешь',
+ 'moy': 'мой',
+ 'mozhesh': 'можешь',
+ 'mozhet': 'может',
+ 'mozhno': 'можно',
+ 'nado': 'надо',
+ 'naidi': 'найди',
+ 'naiti': 'найти',
+ 'napishi': 'напиши',
+ 'napishy': 'напиши',
+ 'naprimer': 'например',
+ 'navernoe': 'наверное',
+ 'naydi': 'найди',
+ 'ne': 'не',
+ 'neeeet': 'нет',
+ 'neet': 'нет',
+ 'neponimayu': 'не понимаю',
+ 'neponyal': 'не понял',
+ 'neponyatno': 'непонятно',
+ 'nepravilno': 'неправильно',
+ 'net': 'нет',
+ 'neverno': 'неверно',
+ 'nichego': 'ничего',
+ 'norma': 'норма',
+ 'normalno': 'нормально',
+ 'nujen': 'нужен',
+ 'nujno': 'нужно',
+ 'nuzhno': 'нужно',
+ 'nužno': 'нужно',
+ "ob'yasni": 'объясни',
+ 'obiasni': 'объясни',
+ 'objasni': 'объясни',
+ 'obyasni': 'объясни',
+ 'ochen': 'очень',
+ 'opiat': 'опять',
+ 'opyat': 'опять',
+ 'oshibka': 'ошибка',
+ 'oshibki': 'ошибки',
+ 'oshibok': 'ошибок',
+ 'otkuda': 'откуда',
+ 'otlichno': 'отлично',
+ 'otlicno': 'отлично',
+ 'otvechai': 'отвечай',
+ 'otvet': 'ответ',
+ 'otveti': 'ответь',
+ 'oznachaet': 'означает',
+ 'pachemu': 'почему',
+ 'pachemy': 'почему',
+ 'pachimu': 'почему',
+ 'pamogi': 'помоги',
+ 'pazhalusta': 'пожалуйста',
+ 'perevedi': 'переведи',
+ 'perevod': 'перевод',
+ 'pochem': 'почему',
+ 'pochemu': 'почему',
+ 'pochemuto': 'почему-то',
+ 'pochemy': 'почему',
+ 'pochimu': 'почему',
+ 'podrobnee': 'подробнее',
+ 'podrobno': 'подробно',
+ 'pojalusta': 'пожалуйста',
+ 'pojaluysta': 'пожалуйста',
+ 'poka': 'пока',
+ 'pokaji': 'покажи',
+ 'pokazhi': 'покажи',
+ 'polnostyu': 'полностью',
+ 'pomogi': 'помоги',
+ 'ponial': 'понял',
+ 'ponimayu': 'понимаю',
+ 'ponyal': 'понял',
+ 'ponyala': 'поняла',
+ 'ponyatno': 'понятно',
+ 'poschitai': 'посчитай',
+ 'poschitay': 'посчитай',
+ 'posmotri': 'посмотри',
+ 'potomu': 'потому',
+ 'pozhaluista': 'пожалуйста',
+ 'pozhalusta': 'пожалуйста',
+ 'pozhaluysta': 'пожалуйста',
+ 'pravilno': 'правильно',
+ 'primer': 'пример',
+ 'privet': 'привет',
+ 'privetik': 'приветик',
+ 'privetstvuyu': 'приветствую',
+ 'privit': 'привет',
+ 'prodolzhai': 'продолжай',
+ 'prodolzhay': 'продолжай',
+ 'prosti': 'прости',
+ 'prover': 'проверь',
+ 'proveri': 'проверь',
+ 'proverka': 'проверка',
+ 'prvet': 'привет',
+ 'rabota': 'работа',
+ 'rabotaesh': 'работаешь',
+ 'rabotaet': 'работает',
+ 'rabotaiesh': 'работаешь',
+ 'rabotayut': 'работают',
+ 'raskaji': 'расскажи',
+ 'rasschitai': 'рассчитай',
+ 'rasskazhi': 'расскажи',
+ 'reshenie': 'решение',
+ 'reshi': 'реши',
+ 'reshit': 'решить',
+ 'ruskom': 'русском',
+ 'russkii': 'русский',
+ 'russkiy': 'русский',
+ 'russkom': 'русском',
+ 'sdelai': 'сделай',
+ 'sdelay': 'сделай',
+ 'segodnya': 'сегодня',
+ 'seichas': 'сейчас',
+ 'seychas': 'сейчас',
+ 'seyчас': 'сейчас',
+ 'shto': 'что',
+ 'skaji': 'скажи',
+ 'skazhi': 'скажи',
+ 'skolka': 'сколько',
+ 'skolko': 'сколько',
+ 'slushai': 'слушай',
+ 'slushay': 'слушай',
+ 'smotri': 'смотри',
+ 'sozdai': 'создай',
+ 'sozday': 'создай',
+ 'spasba': 'спасибо',
+ 'spasiba': 'спасибо',
+ 'spasibo': 'спасибо',
+ 'sps': 'спасибо',
+ 'tak': 'так',
+ 'takoe': 'такое',
+ 'tam': 'там',
+ 'tebe': 'тебе',
+ 'tebya': 'тебя',
+ 'tochno': 'точно',
+ 'togda': 'тогда',
+ 'tut': 'тут',
+ 'tvoy': 'твой',
+ 'tvoya': 'твоя',
+ 'ty': 'ты',
+ 'vchera': 'вчера',
+ 'vopros': 'вопрос',
+ 'vse': 'всё',
+ 'vsyo': 'всё',
+ 'vy': 'вы',
+ 'xochu': 'хочу',
+ 'xorosho': 'хорошо',
+ 'ya': 'я',
+ 'yazyk': 'язык',
+ 'yazyke': 'языке',
+ 'zachem': 'зачем',
+ 'zadacha': 'задача',
+ 'zadachu': 'задачу',
+ 'zavtra': 'завтра',
+ 'zdes': 'здесь',
+ 'zdraste': 'здрасте',
+ 'zdrastvuite': 'здравствуйте',
+ 'zdrastvuy': 'здравствуй',
+ 'zdravstvuy': 'здравствуй',
+ 'zdravstvuyte': 'здравствуйте',
+ 'znachit': 'значит'}
+_RU_TRANSLIT_MAP.update({'plyus': 'плюс', 'umnozhit': 'умножить', 'umnozh': 'умножь',
+                         'umnoji': 'умножь', 'razdelit': 'разделить', 'razdeli': 'раздели',
+                         'budet': 'будет', 'slozhi': 'сложи', 'vychti': 'вычти'})
+_RU_TRANSLIT_AMBIGUOUS = frozenset(('da', 'daa', 'daaa', 'dela', 'kak', 'moy', 'ne', 'neeeet', 'neet', 'net', 'primer', 'prover', 'tak', 'tam', 'ty', 'vse', 'vy', 'ya'))
+_RU_TRANSLIT = frozenset(_RU_TRANSLIT_MAP) - _RU_TRANSLIT_AMBIGUOUS
+_RU_TRANSLIT_SHORT = re.compile(
+    r"^\s*(?P<word>[dд][aа]+|[nн][eе]+[tт]+)(?P<punct>[!?.,…]*)\s*$", re.IGNORECASE
 )
+# Never rewrite technical names, quoted material, code, addresses or identifiers.
+_PROTECTED_TEXT = re.compile(
+    r"```[\s\S]*?(?:```|$)|`[^`\n]*`|"
+    r"https?://\S+|www\.\S+|[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?<!\w)@[A-Za-z0-9_]+|"
+    r'"[^"\n]*"|«[^»\n]*»|“[^”\n]*”|(?<!\w)\'[^\'\n]+\'(?!\w)|'
+    r"(?-i:\bNET\b)|\b(?:asp\.net|vb\.net|dotnet)\b|(?<!\w)\.net\b|"
+    r"\bnet\s+(?:core|framework|sdk|runtime|standard|[0-9]+(?:\.[0-9]+)*|"
+    r"income|profit|revenue|worth|salary|pay|price|earnings|weight|present\s+value|"
+    r"margin|assets|loss|sales|amount|balance|cash|change|benefit|cost)\b|"
+    r"\b(?:[a-z_][a-z0-9_]*\.[a-z0-9_.-]+)\b",
+    re.IGNORECASE,
+)
+_TRANSLIT_WORD = re.compile(r"(?<![\w.-])[a-zа-яё]+(?:'[a-zа-яё]+)*(?![\w.-])", re.IGNORECASE)
 _APOSTROPHES = str.maketrans({"‘": "'", "’": "'", "ʻ": "'", "ʼ": "'", "´": "'", "＇": "'"})
 _TOKEN = re.compile(r"[a-zа-яёўқғҳ]+(?:'[a-zа-яёўқғҳ]+)*")
 _CYR = re.compile(r"[а-яёўқғҳ]")
@@ -108,7 +342,8 @@ _CODE_LINE = re.compile(
 
 
 def _natural_text(text: str) -> str:
-    # Ignore code and links rather than allowing them to choose a language.
+    # Ignore code, literals, technical names and links rather than letting them choose a language.
+    text = _PROTECTED_TEXT.sub(" ", text)
     text = re.sub(r"\x60\x60\x60[\s\S]*?(?:\x60\x60\x60|$)", " ", text)
     text = re.sub(r"\x60[^\x60\n]*\x60", " ", text)
     text = re.sub(r"(?:https?://|www\.)\S+", " ", text, flags=re.IGNORECASE)
@@ -118,16 +353,106 @@ def _natural_text(text: str) -> str:
     return unicodedata.normalize("NFKC", "\n".join(lines)).translate(_APOSTROPHES).casefold()
 
 
+def _short_russian_translit(text: str | None) -> str | None:
+    """Isolated yes/no in Latin or mixed Cyrillic, excluding an explicit .NET."""
+    if not text:
+        return None
+    if text.strip().rstrip("!?.,…") == "NET":
+        return None
+    match = _RU_TRANSLIT_SHORT.fullmatch(text)
+    if not match:
+        return None
+    word = match.group("word").casefold()
+    # Ordinary Cyrillic da/net also match; preserve their existing spelling.
+    return ("да" if word[0] in "dд" else "нет") + match.group("punct")
+
+
+def is_contextual_reply(text: str | None) -> bool:
+    """A yes/no response needs the previous conversation, not a canned greeting."""
+    if not text:
+        return False
+    value = normalize_russian_translit(text)
+    value = unicodedata.normalize("NFKC", value).translate(_APOSTROPHES).casefold().strip()
+    value = re.sub(r"[!?.,…]+", " ", value)
+    value = " ".join(value.split())
+    return value in {
+        "да", "нет", "ага", "угу", "неа", "не", "да конечно", "нет спасибо",
+        "нет не надо", "да пожалуйста", "da konechno", "net spasibo",
+        "da pozhaluysta", "ne nado", "net ne nado",
+        "yes", "no", "yeah", "yep", "nope", "yes please", "no thanks",
+        "ha", "xa", "yoq", "yo'q", "ha albatta", "yoq rahmat", "yo'q rahmat",
+        "ҳа", "ха", "йўқ", "йук", "йуқ",
+    }
+
+
+def normalize_russian_translit(text: str, lang: str | None = None) -> str:
+    """Normalize clear Russian Latin speech for the model, not display/history.
+
+    No provider calls and no edits to protected code/quotes/media contents.
+    English/Uzbek mixed text is left unchanged unless detection establishes
+    Russian. Unknown transliterated words are kept as-is.
+    """
+    if not text:
+        return text
+    short = _short_russian_translit(text)
+    if short is not None:
+        return short
+    if detect_language(text) != "ru":
+        return text
+
+    def normalize_piece(piece: str) -> str:
+        lines = []
+        for line in piece.splitlines(keepends=True):
+            if _CODE_LINE.match(line):
+                lines.append(line)
+                continue
+
+            def substitute(match: re.Match[str]) -> str:
+                word = match.group()
+                key = word.casefold()
+                # Native Cyrillic words and unknown identifiers stay intact.
+                if not re.search(r"[a-z]", key):
+                    return word
+                value = _RU_TRANSLIT_MAP.get(key)
+                if value is None:
+                    return word
+                return value.capitalize() if word[:1].isupper() else value
+
+            lines.append(_TRANSLIT_WORD.sub(substitute, line))
+        return "".join(lines)
+
+    parts = []
+    cursor = 0
+    for match in _PROTECTED_TEXT.finditer(text):
+        parts.append(normalize_piece(text[cursor:match.start()]))
+        parts.append(match.group())
+        cursor = match.end()
+    parts.append(normalize_piece(text[cursor:]))
+    return "".join(parts)
+
+
 def detect_language(text: str | None) -> str | None:
     """Return a supported language only when input has useful evidence."""
     if not text:
         return None
+    if _short_russian_translit(text) is not None:
+        return "ru"
     natural = _natural_text(text)
     words = [word for word in _TOKEN.findall(natural) if word not in _NEUTRAL]
     if not words:
         return None
+    if words == ["kak"]:
+        return "ru"
 
     scores = {"ru": 0, "uz": 0, "en": 0}
+    # "kak", "vse", "da" and "net" alone are not reliable general cues.
+    # Multiple Russian transliterated words or one distinctive word make them
+    # meaningful; this prevents "net income" from flipping the interface.
+    translit_hits = set(words) & _RU_TRANSLIT
+    translit_ambiguous_hits = set(words) & _RU_TRANSLIT_AMBIGUOUS
+    has_russian_translit = bool(translit_hits) or len(translit_ambiguous_hits) >= 2
+    if has_russian_translit:
+        scores["ru"] += min(6, 2 * len(translit_ambiguous_hits))
     generic_cyr = 0
     uz_cyr_evidence = False
     uz_latin_evidence = False

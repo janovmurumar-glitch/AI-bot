@@ -85,6 +85,7 @@ class HandlerLanguageTests(unittest.IsolatedAsyncioTestCase):
         ns = {
             "SUPPORTED_LANGUAGES": {"uz", "ru", "en"},
             "detect_language": detect_language,
+            "calculate_local": lambda *_: None,
             "get_setting": AsyncMock(side_effect=setting),
             "upsert_user": AsyncMock(side_effect=upsert),
             "log_event": AsyncMock(),
