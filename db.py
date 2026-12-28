@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from datetime import datetime, timezone
 from typing import Any
@@ -8,8 +9,10 @@ from typing import Any
 from supabase import Client, create_client
 
 from config import BASE_ADMIN_IDS, OWNER_ID, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_URL
+from quota import daily_quota_enabled, quota_status, rpc as quota_rpc
 
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
+logger = logging.getLogger(__name__)
 
 _CACHE_TTL = 60.0
 _agents_cache: tuple[float, dict[str, dict[str, Any]]] = (0.0, {})
@@ -32,6 +35,9 @@ FALLBACK_TEXTS = {
     ("empty_answer", "ru"): "Извините, не удалось сформировать ответ. Попробуйте ещё раз.",
     ("empty_answer", "en"): "Sorry, I could not generate an answer. Please try again.",
     ("empty_answer", "uz"): "Kechirasiz, javob tayyorlab bo‘lmadi. Qayta urinib ko‘ring.",
+    ("image_unavailable", "ru"): "Генерация изображений пока недоступна. Можно прислать фото для анализа.",
+    ("image_unavailable", "en"): "Image generation is not available yet. You can upload a photo for analysis.",
+    ("image_unavailable", "uz"): "Rasm yaratish hozircha mavjud emas. Tahlil uchun rasm yuborishingiz mumkin.",
 }
 
 
@@ -156,13 +162,16 @@ async def get_ui_text(key: str, lang: str, **fmt: Any) -> str:
             res = supabase.table("ui_texts").select("key,lang,value").execute()
             return {(r["key"], r["lang"]): r["value"] for r in (res.data or [])}
 
-        _texts_cache = (now, await _run(_op))
+        try:
+            _texts_cache = (now, await _run(_op))
+        except Exception as exc:
+            logger.warning("UI texts unavailable; using cached or built-in text (type=%s)", type(exc).__name__)
 
     use_lang = lang if lang in ("ru", "en", "uz") else "ru"
     text = (
         _texts_cache[1].get((key, use_lang))
-        or _texts_cache[1].get((key, "ru"))
         or FALLBACK_TEXTS.get((key, use_lang))
+        or _texts_cache[1].get((key, "ru"))
         or FALLBACK_TEXTS.get((key, "ru"))
         or key
     )
@@ -392,6 +401,8 @@ PLAN_LIMITS_24H = {
 
 async def get_user_quota_status(user: dict[str, Any]) -> dict[str, Any]:
     telegram_id = int(user["telegram_id"])
+    if daily_quota_enabled():
+        return await quota_status(telegram_id)
     role = user.get("role", "user")
     raw_plan = str(user.get("plan") or "free").lower()
     if raw_plan not in PLAN_LIMITS_24H:
@@ -543,10 +554,12 @@ async def get_revenue_summary() -> dict[str, Any]:
         # Платежи из таблицы payments (если уже созданы)
         paid_today_uzs = 0
         paid_month_uzs = 0
+        paid_today_stars = 0
+        paid_month_stars = 0
         try:
             pay_rows = (
                 supabase.table("payments")
-                .select("amount,status,created_at")
+                .select("amount,status,currency,created_at")
                 .gte("created_at", start_of_month_utc_iso)
                 .execute()
                 .data
@@ -557,10 +570,17 @@ async def get_revenue_summary() -> dict[str, Any]:
                 if str(p.get("status") or "").lower() not in ("paid", "completed", "succeeded"):
                     continue
                 amt = int(p.get("amount") or 0)
-                paid_month_uzs += amt
                 p_dt = _parse_iso(p.get("created_at")) if isinstance(p.get("created_at"), str) else None
-                if p_dt and p_dt >= sod_utc:
-                    paid_today_uzs += amt
+                is_today = bool(p_dt and p_dt >= sod_utc)
+                currency = str(p.get("currency") or "").upper()
+                if currency == "XTR":
+                    paid_month_stars += amt
+                    if is_today:
+                        paid_today_stars += amt
+                elif currency == "UZS":
+                    paid_month_uzs += amt
+                    if is_today:
+                        paid_today_uzs += amt
         except Exception:
             pass
 
@@ -604,6 +624,8 @@ async def get_revenue_summary() -> dict[str, Any]:
             "projected_net_active_uzs": projected_net_active_uzs,
             "paid_today_uzs": paid_today_uzs,
             "paid_month_uzs": paid_month_uzs,
+            "paid_today_stars": paid_today_stars,
+            "paid_month_stars": paid_month_stars,
             "est_gross_5_uzs": est_gross_5_uzs,
             "est_gross_10_uzs": est_gross_10_uzs,
             "est_net_5_uzs": est_net_5_uzs,
@@ -650,6 +672,10 @@ async def get_user_by_id(telegram_id: int) -> dict[str, Any] | None:
 
 async def adjust_bonus_requests(telegram_id: int, delta: int | None = None, set_zero: bool = False) -> int:
     """Добавляет/убавляет (или сбрасывает в 0) bonus_requests пользователя в Supabase."""
+    if daily_quota_enabled():
+        return int(await quota_rpc("ai_adjust_bonus_v2", {
+            "p_telegram_id": telegram_id, "p_delta": int(delta or 0), "p_set_zero": set_zero,
+        }))
     def _op() -> int:
         res = (
             supabase.table("bot_users")
@@ -675,13 +701,24 @@ async def apply_stars_payment(
     charge_id: str,
 ) -> dict[str, Any]:
     """Сохраняет оплату Telegram Stars и активирует тариф / бонусные запросы."""
+    if daily_quota_enabled():
+        return await quota_rpc("ai_stars_apply_v2", {
+            "p_telegram_id": telegram_id, "p_product": product_key,
+            "p_stars": stars_amount, "p_charge": charge_id,
+        })
     from datetime import timedelta
 
     def _op() -> dict[str, Any]:
         now_dt = datetime.now(timezone.utc)
         db_plan = product_key if product_key in ("student", "pro", "pack_100") else "pack_100"
 
-        # Пишем оплату в таблицу payments (безопасно, чтобы активация не сорвалась)
+        # Старый режим остается только на период миграции; проверяем повтор известной оплаты.
+        if not charge_id:
+            raise ValueError("Missing Telegram payment charge ID")
+        external_id = f"{product_key}:{charge_id}"
+        existing = supabase.table("payments").select("external_id").eq("external_id", external_id).limit(1).execute()
+        if existing.data:
+            return {"kind": "duplicate"}
         try:
             supabase.table("payments").insert({
                 "telegram_id": telegram_id,
@@ -694,7 +731,8 @@ async def apply_stars_payment(
                 "paid_at": now_dt.isoformat(),
             }).execute()
         except Exception:
-            pass
+            # Never silently grant a paid product without a payment record.
+            raise
 
         res = (
             supabase.table("bot_users")
@@ -894,7 +932,12 @@ async def apply_referral(new_user_id: int, referrer_id: int, bonus_each: int = 5
             "referrer_total_refs": new_ref_count,
         }
 
-    result = await _run(_op)
+    if daily_quota_enabled():
+        result = await quota_rpc("ai_referral_v2", {
+            "p_new_id": new_user_id, "p_referrer_id": referrer_id, "p_bonus": bonus_each,
+        })
+    else:
+        result = await _run(_op)
     if result.get("awarded"):
         await log_event(
             "referral",
