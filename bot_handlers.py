@@ -35,7 +35,9 @@ from pypdf import PdfReader
 from agents import analyze_image_bytes, process_user_question, transcribe_voice_bytes, transform_reply_text
 from quota import daily_quota_enabled, request_units, reserve_quota, finish_quota, valid_stars_payment
 from config import OWNER_ID
-from language_detection import SUPPORTED_LANGUAGES, detect_language, resolve_language
+from language_detection import (SUPPORTED_LANGUAGES, detect_language, resolve_language,
+                                normalize_russian_translit, is_contextual_reply)
+from calculator import calculate_local
 from media_safety import LimitedMediaBuffer, MediaLimitExceeded, validate_office_archive, MAX_EXTRACTED_CHARS
 
 IDEAS_FORM_URL = "https://docs.google.com/forms/d/e/1FAIpQLScfO4pmPOyzhcjb_mBpD5RLnHv7cwa6RPoKbf8yfuupQUD9Zw/viewform"
@@ -1016,12 +1018,13 @@ INSTANT_REPLIES: dict[str, dict[str, list[str]]] = {
 
 
 def get_instant_reply_info(telegram_id: int, raw_text: str, default_lang: str) -> tuple[str, str, str] | None:
-    if not raw_text:
+    if not raw_text or is_contextual_reply(raw_text):
         return None
     # Не перехватываем сообщения с числами, формулами или длинные вопросы
     if len(raw_text) > 40 or any(ch in raw_text for ch in "0123456789=+*/^<>"):
         return None
-    cleaned = re.sub(r"[^a-zа-яёўқғҳ'‘’\s]", " ", raw_text.lower())
+    normalized = normalize_russian_translit(raw_text, default_lang)
+    cleaned = re.sub(r"[^a-zа-яёўқғҳ'‘’\s]", " ", normalized.lower())
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     if not cleaned or len(cleaned.split()) > 4:
         return None
@@ -2853,9 +2856,17 @@ async def handle_message(message: Message, bot: Bot) -> None:
         await message.answer(_localized(lang, "⏳ Слишком много сообщений. Подождите минуту.", "⏳ Xabarlar juda ko‘p. Bir daqiqa kuting.", "⏳ Too many messages. Please wait a minute."))
         return
 
+    # A standalone calculation is free, deterministic and language-neutral
+    # when it contains only symbols. Authorization/rate limits still apply.
+    calculation = (
+        calculate_local(message.text, lang)
+        if message.text and not (message.photo or message.document or message.voice or message.audio)
+        else None
+    )
     # For a new user, a clear first message replaces manual language selection.
     # Audio without a caption can choose the language once transcribed.
-    if stored_lang not in SUPPORTED_LANGUAGES and not detected_lang and not (message.voice or message.audio):
+    if (stored_lang not in SUPPORTED_LANGUAGES and not detected_lang
+            and calculation is None and not (message.voice or message.audio)):
         await message.answer(
             "🌐 Choose your language / Выберите язык / Tilni tanlang:",
             reply_markup=_language_keyboard(),
@@ -2890,6 +2901,13 @@ async def handle_message(message: Message, bot: Bot) -> None:
             return
         if btn_txt in _MENU_BTN_LANG:
             await cmd_language(message)
+            return
+        if calculation is not None:
+            # No model, AI reservation, or AI usage event. Keep the answer in
+            # memory so natural-language follow-ups can refer to the result.
+            await message.answer(calculation)
+            await _save_history_after_delivery(u.id, message.text, calculation, None)
+            await log_event("calculator", telegram_id=u.id)
             return
         info = get_instant_reply_info(u.id, message.text, lang)
         if info:
@@ -2995,6 +3013,20 @@ async def handle_message(message: Message, bot: Bot) -> None:
         if not user_input:
             return
 
+        # Keep the original user message in chat history, normalizing only the
+        # natural-language request sent to the AI. Media extraction is data.
+        model_input = user_input
+        if message.photo or message.document:
+            if message.caption:
+                normal_caption = normalize_russian_translit(message.caption, lang)
+                model_input = user_input.replace(
+                    f"Подпись: {message.caption}\n\nСодержимое:\n",
+                    f"Подпись: {normal_caption}\n\nСодержимое:\n",
+                    1,
+                )
+        else:
+            model_input = normalize_russian_translit(user_input, lang)
+
         await bot.send_chat_action(message.chat.id, "typing")
         history_limit = int(await get_setting("memory_window_messages", 12))
         history = await get_recent_messages(u.id, limit=history_limit)
@@ -3065,7 +3097,7 @@ async def handle_message(message: Message, bot: Bot) -> None:
 
             # 3) Если указана короткая тема — просим ИИ оформить ЧИСТЫЙ текст документа (без Python-кода!)
             file_prompt = (
-                f"{user_input}\n\n"
+                f"{model_input}\n\n"
                 "[ВАЖНО]: Бот САМ автоматически создаст и отправит пользователю настоящий файл "
                 f"(.{requested_fmt}) прямо в Telegram! НЕ пиши Python-код, НЕ давай инструкций по "
                 "установке библиотек или запуску скриптов. Напиши только готовое, чистое и красиво "
@@ -3103,7 +3135,7 @@ async def handle_message(message: Message, bot: Bot) -> None:
         if not await ensure_quota(request_units()):
             return
         active_mode = str(user.get("active_mode") or "general")
-        result = await process_user_question(u.id, user_input, lang, default_mode, history, active_mode=active_mode, reply_language=lang)
+        result = await process_user_question(u.id, model_input, lang, default_mode, history, active_mode=active_mode, reply_language=lang)
         elapsed_ms = int((time.monotonic() - t_start) * 1000)
         await log_event(
             "response_time",

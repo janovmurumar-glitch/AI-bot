@@ -12,9 +12,12 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from bot_handlers import create_dispatcher
 from config import TELEGRAM_BOT_TOKEN, WEBHOOK_SECRET, WEBHOOK_URL
 from db import get_stats_summary
+from update_dedup import UpdateDeduplication
 
 bot = Bot(token=TELEGRAM_BOT_TOKEN)
 dp = create_dispatcher()
+# Works for both polling and webhook delivery.
+dp.update.outer_middleware(UpdateDeduplication())
 _polling_task: asyncio.Task | None = None
 
 
